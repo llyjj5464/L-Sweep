@@ -1,0 +1,92 @@
+// Copyright (C) 2026 Thunder
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+/// id 必须稳定（同一次加载内不变）：SwiftUI 的 ForEach 拿它做身份，
+/// 如果每次加载都生成新 UUID，一挂动画整屏就会重放入场。用「角色 + 序号」。
+public struct TranscriptMessage: Identifiable, Sendable {
+    public let id: String
+    public let isUser: Bool
+    public let text: String
+
+    public init(index: Int, isUser: Bool, text: String) {
+        id = "\(isUser ? "u" : "a")-\(index)"
+        self.isUser = isUser
+        self.text = text
+    }
+}
+
+extension SessionScanner {
+    /// 读取会话的用户与助手文本；工具调用、思考过程和系统注入内容都不显示。
+    ///
+    /// 文件型会话逐行流式解析，只把用户/助手文本留在内存里；不先把整个文件解析成字典数组
+    /// （大文件会这样翻好几倍占用）。扫描路径本来就是流式早停的，这里以前不是。
+    public func transcript(of session: SessionRecord) -> [TranscriptMessage] {
+        if session.tool == .opencode || session.tool == .mimocode { return openCodeTranscript(of: session) }
+        if session.tool == .mcode,
+           session.mainFile.pathExtension != "jsonl" || !FileManager.default.fileExists(atPath: session.mainFile.path) {
+            return mcodeDatabaseTranscript(of: session)
+        }
+
+        var messages: [TranscriptMessage] = []
+        if session.tool == .dsh {
+            consumeDSHObjects(session.mainFile) { obj in
+                if let message = fileTranscriptMessage(obj, tool: .dsh, index: messages.count) { messages.append(message) }
+            }
+            return messages
+        }
+        consumeJSONLines(session.mainFile, prefilter: SessionScanner.mentionsRole) { obj in
+            if let message = fileTranscriptMessage(obj, tool: session.tool, index: messages.count) { messages.append(message) }
+        }
+        return messages
+    }
+
+    /// 从一行文件记录里取用户 / 助手消息；其他内容返回 nil。
+    /// index 用于生成稳定的消息 id。
+    func fileTranscriptMessage(_ obj: [String: Any], tool: SessionTool, index: Int) -> TranscriptMessage? {
+        var role: String?
+        var content: Any?
+        switch tool {
+        case .codex:
+            guard obj["type"] as? String == "response_item",
+                  let p = obj["payload"] as? [String: Any], p["type"] as? String == "message" else { return nil }
+            role = p["role"] as? String
+            content = p["content"]
+        case .claude:
+            guard obj["isMeta"] as? Bool != true, obj["isSidechain"] as? Bool != true,
+                  let m = obj["message"] as? [String: Any] else { return nil }
+            role = obj["type"] as? String
+            content = m["content"]
+        case .kimi:
+            role = obj["role"] as? String
+            content = obj["content"]
+        case .dsh:
+            guard let message = dshMessage(obj) else { return nil }
+            role = message["role"] as? String
+            content = message["content"]
+        case .mcode:
+            guard let message = mcodeMessage(obj) else { return nil }
+            role = message["role"] as? String
+            content = message["content"]
+        case .pi:
+            guard obj["type"] as? String == "message",
+                  let message = obj["message"] as? [String: Any] else { return nil }
+            role = message["role"] as? String
+            content = message["content"]
+        case .workbuddy:
+            // WorkBuddy 的 message 行顶层就有 role 和 content（content 是分段数组）。
+            guard obj["type"] as? String == "message" else { return nil }
+            role = obj["role"] as? String
+            content = obj["content"]
+        case .opencode, .mimocode:
+            return nil
+        }
+        guard let role, role == "user" || role == "assistant" else { return nil }
+        var text = joinedText(content).trimmingCharacters(in: .whitespacesAndNewlines)
+        // WorkBuddy 的用户消息要先剥掉外层注入，剥出的才是真实提问。
+        if tool == .workbuddy, role == "user" { text = workBuddyUserText(text) }
+        guard !text.isEmpty, !(role == "user" && isInjected(text)) else { return nil }
+        return TranscriptMessage(index: index, isUser: role == "user", text: text)
+    }
+}

@@ -1,0 +1,12 @@
+.build/
+build/
+*.xcodeproj
+*.xcworkspace
+.DS_Store
+.swiftpm/
+Package.resolved
+*-source.tar.gz
+L-Sweep.app/
+
+# 本地 AI agent 配置（仅本地使用，不入库）
+AGENTS.md
