@@ -38,11 +38,29 @@ enum DSRadius {
     static let code: CGFloat = 8
 }
 
-/// 主色实心的小胶囊标签。底色统一压暗一档：
+extension Color {
+    /// 朝某个方向预混色（比如朝黑压暗徽章底）。用 NSColor.blended 预先算出纯色，
+    /// 而不是叠一个黑色遮罩视图——遮罩会让徽章边缘多一层半透明像素，打印/缩放时发灰。
+    func blended(toward target: Color, fraction: Double) -> Color {
+        guard let base = NSColor(self).usingColorSpace(.sRGB),
+              let goal = NSColor(target).usingColorSpace(.sRGB) else { return self }
+        return Color(nsColor: base.blended(withFraction: fraction, of: goal) ?? base)
+    }
+}
+
+/// 主色实心的小胶囊标签。底色压暗一档：
 /// 中间调底色（.orange、#FF6900 这类）配 caption2 白字对比度多数低于 4.5:1。
+/// 浅色模式下没有系统级的深色补偿，需要压得更狠（0.35）才能达标；
+/// 深色模式下 0.24 即可（#007AFF 压暗后 ≈ 4.6:1，#FF6900 ≈ 5.5:1）。
 struct ToolTag: View {
     let text: String
     let color: Color
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// 白字压暗底的混合比例：与旧遮罩方案等值（遮罩透明度即混合比例），
+    /// 中间调底色（.orange、#FF6900 这类）配 caption2 白字才够 4.5:1。
+    private var darkening: Double { colorScheme == .dark ? 0.24 : 0.35 }
 
     var body: some View {
         Text(text)
@@ -52,9 +70,29 @@ struct ToolTag: View {
             .foregroundStyle(.white)
             .background(
                 Capsule()
-                    .fill(color)
-                    .overlay(Capsule().fill(Color.black.opacity(0.24)))
+                    .fill(color.blended(toward: .black, fraction: darkening))
+                    // 顶边一线白高光：徽章边缘在深色窗口里不发闷的关键。
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(.white.opacity(colorScheme == .dark ? 0.18 : 0.25), lineWidth: 0.5)
+                    )
             )
+    }
+}
+
+/// 空态图标底托：毛玻璃圆盘 + 主符号。空态不再是一个裸符号漂在窗口里。
+struct EmptyBadge: View {
+    let systemName: String
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.title)
+            .foregroundStyle(.secondary)
+            .frame(width: 52, height: 52)
+            // macOS 13 没有 Liquid Glass（26+ 才有），standard material 是这里
+            // 能用的最厚材质：比实底灰块轻，又不依赖新系统。
+            .background(.thinMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(.separator.opacity(0.6), lineWidth: 1))
     }
 }
 
@@ -68,9 +106,15 @@ struct Dot: View {
 }
 
 extension View {
-    /// 统一的浅色卡片：主色淡底 + 折线圆角。
+    /// 统一的浅色卡片：主色淡底 + 同色系 hairline 描边 + 折线圆角。
+    /// 描边是这套界面质感的主要来源——暗色模式下淡底色容易糊成一团，
+    /// 1pt 的 tint 描边把卡片轮廓从窗口背景里托出来。
     func cardStyle(tint: Color, radius: CGFloat = DSRadius.card) -> some View {
         padding(8)
             .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(tint.opacity(0.25), lineWidth: 1)
+            )
     }
 }

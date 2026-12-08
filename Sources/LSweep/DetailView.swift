@@ -31,10 +31,8 @@ struct DetailView: View {
             }
             .padding(12)
         } else {
-            VStack(spacing: 8) {
-                Image(systemName: "text.bubble")
-                    .font(.largeTitle)
-                    .foregroundStyle(.tertiary)
+            VStack(spacing: 10) {
+                EmptyBadge(systemName: "text.bubble")
                 Text("选中一个会话查看对话内容")
                     .foregroundStyle(.secondary)
             }
@@ -72,7 +70,6 @@ struct DetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .cardStyle(tint: tint)
-            .overlay(RoundedRectangle(cornerRadius: DSRadius.card).strokeBorder(tint.opacity(0.3), lineWidth: 1))
             HStack {
                 Button("复制恢复命令") { store.copyResumeCommand() }
                     .buttonStyle(.borderedProminent)
@@ -82,15 +79,18 @@ struct DetailView: View {
             }
         }
         .padding(10)
-        .background(
+        // 收敛：去掉渐变，只留一层淡 tint 底 + hairline 描边，强调留给"复制恢复命令"按钮
+        .background(tint.opacity(0.05), in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+        .overlay(
             RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous)
-                .fill(LinearGradient(colors: [tint.opacity(0.10), tint.opacity(0.02)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .strokeBorder(tint.opacity(0.2), lineWidth: 1)
         )
     }
 
     private func bubble(_ m: TranscriptMessage, tint: Color) -> some View {
-        let color = m.isUser ? Color.blue : tint
+        // 用户气泡用中性色：蓝色已被选中高亮和 OpenCode 品牌色占用，
+        // 谁在说话由标签文字承载，颜色不再多义。
+        let color = m.isUser ? Color.primary : tint
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Dot(color: color)
@@ -99,8 +99,7 @@ struct DetailView: View {
             }
             MessageBody(text: m.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: DSRadius.card, style: .continuous))
+                .cardStyle(tint: color)
         }
     }
 }
@@ -126,6 +125,10 @@ private struct MessageBody: View {
                         .padding(8)
                         .background(Color.primary.opacity(0.06),
                                     in: RoundedRectangle(cornerRadius: DSRadius.code, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DSRadius.code, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
                 } else {
                     Text(segment.text)
                         .textSelection(.enabled)

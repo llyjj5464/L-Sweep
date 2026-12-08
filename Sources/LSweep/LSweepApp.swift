@@ -11,8 +11,20 @@ struct LSweepApp: App {
     var body: some Scene {
         WindowGroup("L-Sweep · 会话清理") {
             ContentView(store: store)
-                .frame(minWidth: 1020, minHeight: 560)
+                .frame(minWidth: 720, minHeight: 560)
                 .onAppear { store.reload() }
+        }
+        .commands {
+            // 用户明确不要键盘快捷键（避免与其他 app 打架），菜单栏只提供无快捷键的命令入口。
+            CommandMenu("会话") {
+                Button("刷新") { store.reload() }.disabled(store.loading)
+                Divider()
+                Button("全选 / 取消全选") { store.toggleSelectAll() }
+                Button("反选") { store.invertSelection() }
+                Divider()
+                Button("移到废纸篓…") { store.showConfirm = true }
+                    .disabled(store.selection.isEmpty || store.loading)
+            }
         }
     }
 }
@@ -29,29 +41,27 @@ struct ContentView: View {
         }
         .searchable(text: $store.query, prompt: "搜索标题、目录或工具")
         .toolbar {
+            // 三个菜单合并成一个，避免窄窗口下搜索框挤压工具栏
             ToolbarItem {
-                Menu("多选") {
-                    Button("全选 / 取消全选") { store.toggleSelectAll() }
-                    Button("反选") { store.invertSelection() }
-                    Divider()
-                    ForEach(SessionTool.allCases, id: \.self) { t in
-                        Button("选中当前筛选的 \(t.rawValue)") { store.selectTool(t) }
+                Menu("筛选") {
+                    Menu("多选") {
+                        Button("全选 / 取消全选") { store.toggleSelectAll() }
+                        Button("反选") { store.invertSelection() }
+                        Divider()
+                        ForEach(SessionTool.allCases, id: \.self) { t in
+                            Button("选中当前筛选的 \(t.rawValue)") { store.selectTool(t) }
+                        }
                     }
-                }
-                .frame(width: 60)
-            }
-            ToolbarItem {
-                Menu("工具: \(store.toolFilter?.rawValue ?? "全部")") {
-                    Button("全部") { store.toolFilter = nil }
-                    ForEach(SessionTool.allCases, id: \.self) { t in
-                        Button(t.rawValue) { store.toolFilter = t }
+                    Menu("工具: \(store.toolFilter?.rawValue ?? "全部")") {
+                        Button("全部") { store.toolFilter = nil }
+                        ForEach(SessionTool.allCases, id: \.self) { t in
+                            Button(t.rawValue) { store.toolFilter = t }
+                        }
                     }
-                }
-            }
-            ToolbarItem {
-                Menu("排序: \(store.sortMode.rawValue)") {
-                    ForEach(SessionSort.allCases, id: \.self) { m in
-                        Button(m.rawValue) { store.sortMode = m }
+                    Menu("排序: \(store.sortMode.rawValue)") {
+                        ForEach(SessionSort.allCases, id: \.self) { m in
+                            Button(m.rawValue) { store.sortMode = m }
+                        }
                     }
                 }
             }
@@ -115,17 +125,13 @@ struct ContentView: View {
                 }
             } else if store.sessions.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "tray")
-                        .font(.largeTitle)
-                        .foregroundStyle(.tertiary)
+                    EmptyBadge(systemName: "tray")
                     Text("没有找到任何会话")
                         .foregroundStyle(.secondary)
                 }
             } else if store.filtered.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.largeTitle)
-                        .foregroundStyle(.tertiary)
+                    EmptyBadge(systemName: "magnifyingglass")
                     Text(store.query.isEmpty ? "当前筛选下没有会话" : "没有匹配“\(store.query)”的会话")
                         .foregroundStyle(.secondary)
                 }
@@ -168,7 +174,7 @@ struct ContentView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
             .contextMenu {
                 Button("拷贝恢复命令") { store.copyResumeCommand(s) }
                 Button("在访达中显示") { store.revealInFinder(s) }
