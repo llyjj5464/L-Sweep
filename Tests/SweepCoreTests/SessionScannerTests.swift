@@ -34,6 +34,81 @@ import Testing
         {"role":"assistant","content":[{"type":"think","think":"想想"},{"type":"text","text":"好的，我来看"}]}
         {"role":"tool","content":"ok"}
         """)
+        // kimi-code 2.x 新存储：wd_<工作区>/ses_<UUID>/，目录通过 workspaces.json 反查
+        try write(".kimi-code/workspaces.json", #"{"version":1,"workspaces":{"wd_app_1234":{"root":"/work/app"}}}"#)
+        try write(".kimi-code/sessions/wd_app_1234/ses_new-1/state.json", #"{"title":"","lastPrompt":""}"#)
+        try write(".kimi-code/sessions/wd_app_1234/ses_new-1/agents/main/wire.jsonl", """
+        {"type":"metadata"}
+        {"type":"turn.prompt","input":[{"type":"text","text":"新版 kimi 会话"}],"origin":{"kind":"user"}}
+        {"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"新版 kimi 会话"}]}}
+        {"type":"context.append_message","message":{"role":"assistant","content":[{"type":"think","think":"思考"},{"type":"text","text":"新版回复"}]}}
+        """)
+        // 同一 UUID 在旧版目录也留了一份（迁移残留）：去重后应保留新版记录（它的 ID 才能恢复）
+        try write(".kimi/sessions/\(ws)/new-1/context.jsonl", """
+        {"role":"user","content":[{"type":"text","text":"旧版标题"}]}
+        """)
+        // Grok（xAI）：sessions/<url 编码的 cwd>/<UUID>/，summary.json 带标题和 cwd
+        try write(".grok/sessions/%2Fwork%2Fapp/grok-1/summary.json", """
+        {"info":{"id":"grok-1","cwd":"/work/app"},"session_summary":"grok 的会话"}
+        """)
+        try write(".grok/sessions/%2Fwork%2Fapp/grok-1/chat_history.jsonl", """
+        {"type":"user","content":[{"type":"text","text":"<user_info>\\nOS Version: macos\\n</user_info>\\n\\n<user_query>\\n帮我看看代码\\n</user_query>"}]}
+        {"type":"assistant","content":"好的，我看看","tool_calls":[],"model_id":"grok-4"}
+        {"type":"reasoning","id":"r1","summary":null}
+        {"type":"tool_result","tool_call_id":"t1","content":"exit: 0"}
+        """)
+
+        // Cursor：projects/<cwd 编码>/agent-transcripts/<UUID>/<UUID>.jsonl
+        try write(".cursor/projects/work-app/agent-transcripts/11111111-2222-4333-8444-555555555555/11111111-2222-4333-8444-555555555555.jsonl", """
+        {"role":"user","message":{"content":[{"type":"text","text":"<user_info>\\ncontext\\n</user_info>\\n\\n<user_query>\\ncursor 的问题\\n</user_query>"}]}}
+        {"role":"assistant","message":{"content":[{"type":"thinking","thinking":"想"},{"type":"text","text":"cursor 的回答"}]}}
+        """)
+
+        // Qoder（Claude Code 格式）：projects/<编码>/<UUID>.jsonl + <UUID>-session.json
+        try write(".qoder/projects/-work-app/qoder-1.jsonl", """
+        {"uuid":"u1","parentUuid":"","isSidechain":false,"type":"user","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/work/app","sessionId":"qoder-1","message":{"role":"user","content":[{"type":"text","text":"qoder 的问题"}]}}
+        {"uuid":"u2","parentUuid":"u1","isSidechain":false,"type":"assistant","timestamp":"2026-12-01T10:00:01.000Z","cwd":"/work/app","sessionId":"qoder-1","message":{"role":"assistant","content":[{"type":"text","text":"qoder 的回答"}]}}
+        """)
+        try write(".qoder/projects/-work-app/qoder-1-session.json", #"{"id":"qoder-1","title":"qoder 标题","working_dir":"/work/app"}"#)
+
+        // Hermes：~/.hermes/state.db（sessions + messages）
+        let hermesURL = home.appending(path: ".hermes/state.db")
+        try FileManager.default.createDirectory(at: hermesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let hermesDB = try #require(SQLiteDatabase(url: hermesURL, readOnly: false))
+        try #require(hermesDB.run("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, model TEXT, started_at INTEGER, ended_at INTEGER)"))
+        try #require(hermesDB.run("INSERT INTO sessions VALUES ('hermes-1', 'cli', 'hermes-3', 1000, 1700000000000)"))
+        try #require(hermesDB.run("CREATE TABLE messages (session_id TEXT, role TEXT, content TEXT, timestamp INTEGER, active INTEGER)"))
+        try #require(hermesDB.run("INSERT INTO messages VALUES ('hermes-1', 'user', ?, 1000, 1)", bindings: [#""hermes 的问题""#]))
+        try #require(hermesDB.run("INSERT INTO messages VALUES ('hermes-1', 'assistant', ?, 1001, 1)", bindings: [#""hermes 的回答""#]))
+
+        // OpenClaw：agents/<agent>/agent/openclaw-agent.sqlite（transcript_events 事件流）
+        let ocURL = home.appending(path: ".openclaw/agents/main/agent/openclaw-agent.sqlite")
+        try FileManager.default.createDirectory(at: ocURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let ocDB = try #require(SQLiteDatabase(url: ocURL, readOnly: false))
+        try #require(ocDB.run("CREATE TABLE session_windows (session_id TEXT PRIMARY KEY, session_key TEXT, created_at INTEGER, updated_at INTEGER)"))
+        try #require(ocDB.run("INSERT INTO session_windows VALUES ('oc-1', 'agent:main:openai:key-oc-1', 1000, 1000)"))
+        try #require(ocDB.run("CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, event_json TEXT, event_zstd BLOB, created_at INTEGER, message_role TEXT, PRIMARY KEY (session_id, seq))"))
+        try #require(ocDB.run("INSERT INTO transcript_events VALUES ('oc-1', 1, '{\"type\":\"session\",\"id\":\"oc-1\",\"cwd\":\"/work/app\"}', NULL, 1000, '')"))
+        try #require(ocDB.run("INSERT INTO transcript_events VALUES ('oc-1', 2, '{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"openclaw 的问题\"}}', NULL, 1001, 'user')"))
+        try #require(ocDB.run("INSERT INTO transcript_events VALUES ('oc-1', 3, '{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"openclaw 的回答\"}]}}', NULL, 1002, 'assistant')"))
+        // oc-2 的活库内容被压缩清掉，只能走冷归档（archive_blob 直接存库，identity 编码）
+        try #require(ocDB.run("INSERT INTO session_windows VALUES ('oc-2', NULL, 2000, 2000)"))
+        try #require(ocDB.run("CREATE TABLE session_transcript_cold_archives (session_id TEXT PRIMARY KEY, generation TEXT, archive_name TEXT, archive_blob BLOB)"))
+        try #require(ocDB.run("INSERT INTO session_transcript_cold_archives VALUES ('oc-2', 'g1', 'oc-2.jsonl', ?)", bindings: ["""
+        {"type":"session","id":"oc-2","cwd":"/work/app"}
+        {"type":"message","message":{"role":"user","content":"冷归档的问题"}}
+        {"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"冷归档的回答"}]}}
+        """]))
+
+        // 新版 Kimi 不再写 state.json，只剩 context.jsonl + wire.jsonl
+        try write(".kimi/sessions/\(ws)/uuid-2/wire.jsonl", """
+        {"type":"metadata"}
+        {"timestamp":1,"message":{"type":"TurnBegin","payload":{"user_input":[{"type":"text","text":"没有 state 的新会话"}]}}}
+        """)
+        try write(".kimi/sessions/\(ws)/uuid-2/context.jsonl", """
+        {"role":"user","content":"没有 state 的新会话"}
+        {"role":"assistant","content":"新版回复"}
+        """)
         try write(".claude/projects/-work-app/s1.jsonl", """
         {"type":"user","isMeta":true,"cwd":"/work/app","message":{"role":"user","content":"<local-command-caveat>x</local-command-caveat>"}}
         {"type":"user","cwd":"/work/app","message":{"role":"user","content":"写个测试"}}
@@ -112,14 +187,67 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         let found = SessionScanner(home: home).scan().records
 
-        #expect(found.count == 11)
+        #expect(found.count == 19)
         let codex = try find(found, .codex)
         #expect(codex.title == "修复登录页")
         #expect(codex.cwd == "/work/app")
 
-        let kimi = try find(found, .kimi)
+        let kimi = try #require(found.first { $0.sessionId == "uuid-1" })
         #expect(kimi.title == "看下构建报错")
         #expect(kimi.cwd == "/work/app")
+
+        // 没有 state.json 的新版会话也要扫到
+        let kimiNew = try #require(found.first { $0.sessionId == "uuid-2" })
+        #expect(kimiNew.tool == .kimi)
+        #expect(kimiNew.title == "没有 state 的新会话")
+        #expect(kimiNew.cwd == "/work/app")
+
+        // kimi-code 2.x 新存储；迁移残留的旧版记录被去重，保留带前缀的新版 ID
+        let kimiCode = try #require(found.first { $0.sessionId == "ses_new-1" })
+        #expect(kimiCode.tool == .kimi)
+        #expect(kimiCode.title == "新版 kimi 会话")
+        #expect(kimiCode.cwd == "/work/app")
+        #expect(found.filter { $0.sessionId == "ses_new-1" || $0.sessionId == "new-1" }.count == 1)
+
+        // Grok
+        let grok = try #require(found.first { $0.sessionId == "grok-1" })
+        #expect(grok.tool == .grok)
+        #expect(grok.title == "grok 的会话")
+        #expect(grok.cwd == "/work/app")
+        #expect(grok.resumeCommand == "cd '/work/app' && grok --resume grok-1")
+
+        // Cursor（测试机没有 /work 目录，cwd 反推不出来，允许为 nil）
+        let cursor = try #require(found.first { $0.sessionId == "11111111-2222-4333-8444-555555555555" })
+        #expect(cursor.tool == .cursor)
+        #expect(cursor.title == "cursor 的问题")
+
+        // Qoder
+        let qoder = try #require(found.first { $0.sessionId == "qoder-1" })
+        #expect(qoder.tool == .qoder)
+        #expect(qoder.title == "qoder 的问题")
+        #expect(qoder.cwd == "/work/app")
+        #expect(qoder.resumeCommand == "cd '/work/app' && qoder -r qoder-1")
+
+        // Hermes（表里没有 cwd 列）
+        let hermes = try #require(found.first { $0.sessionId == "hermes-1" })
+        #expect(hermes.tool == .hermes)
+        #expect(hermes.title == "hermes 的问题")
+        #expect(hermes.resumeCommand == "hermes --resume hermes-1")
+
+        // OpenClaw
+        let openclaw = try #require(found.first { $0.sessionId == "oc-1" })
+        #expect(openclaw.tool == .openclaw)
+        #expect(openclaw.title == "openclaw 的问题")
+        #expect(openclaw.cwd == "/work/app")
+        // 恢复命令用 session_windows 里的 session key，直接挂 TUI（绕开 resume 的 7 天窗口）
+        #expect(openclaw.resumeCommand == "cd '/work/app' && openclaw tui --session agent:main:openai:key-oc-1")
+
+        // OpenClaw 冷归档（活库内容已被清掉）
+        let ocCold = try #require(found.first { $0.sessionId == "oc-2" })
+        #expect(ocCold.tool == .openclaw)
+        #expect(ocCold.title == "冷归档的问题")
+        #expect(ocCold.cwd == "/work/app")
+        #expect(ocCold.resumeCommand == "cd '/work/app' && openclaw resume oc-2")
 
         let claude = try find(found, .claude)
         #expect(claude.title == "写个测试")
@@ -142,7 +270,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         let found = SessionScanner(home: home).scan().records
 
-        let kimi = try find(found, .kimi)
+        let kimi = try #require(found.first { $0.sessionId == "uuid-1" })
         #expect(kimi.urls.map(\.lastPathComponent) == ["uuid-1"])
 
         let claude = try find(found, .claude)
@@ -156,7 +284,7 @@ import Testing
         let found = SessionScanner(home: home).scan().records
 
         #expect(try find(found, .codex).resumeCommand == "cd '/work/app' && codex resume codex-1")
-        #expect(try find(found, .kimi).resumeCommand == "cd '/work/app' && kimi --session uuid-1")
+        #expect(found.first { $0.sessionId == "uuid-1" }?.resumeCommand == "cd '/work/app' && kimi --session uuid-1")
         #expect(try find(found, .claude).resumeCommand == "cd '/work/app' && claude --resume s1")
         #expect(try find(found, .dsh).resumeCommand == "cd '/work/app' && dsh --profile tui --resume dsh-1")
         #expect(found.first { $0.sessionId == "mcode-1" }?.resumeCommand == "cd '/work/app' && mcode --session mcode-1")
@@ -183,8 +311,29 @@ import Testing
         #expect(codex.map(\.text) == ["修复登录页\n第二行", "好的"])
         #expect(codex.map(\.isUser) == [true, false])
 
-        let kimi = scanner.transcript(of: try find(found, .kimi))
+        let kimi = scanner.transcript(of: try #require(found.first { $0.sessionId == "uuid-1" }))
         #expect(kimi.map(\.text) == ["看下构建报错", "好的，我来看"])
+
+        let kimiCode = scanner.transcript(of: try #require(found.first { $0.sessionId == "ses_new-1" }))
+        #expect(kimiCode.map(\.text) == ["新版 kimi 会话", "新版回复"])
+
+        let grok = scanner.transcript(of: try #require(found.first { $0.sessionId == "grok-1" }))
+        #expect(grok.map(\.text) == ["帮我看看代码", "好的，我看看"])
+
+        let cursor = scanner.transcript(of: try #require(found.first { $0.sessionId == "11111111-2222-4333-8444-555555555555" }))
+        #expect(cursor.map(\.text) == ["cursor 的问题", "cursor 的回答"])
+
+        let qoder = scanner.transcript(of: try #require(found.first { $0.sessionId == "qoder-1" }))
+        #expect(qoder.map(\.text) == ["qoder 的问题", "qoder 的回答"])
+
+        let hermes = scanner.transcript(of: try #require(found.first { $0.sessionId == "hermes-1" }))
+        #expect(hermes.map(\.text) == ["hermes 的问题", "hermes 的回答"])
+
+        let openclaw = scanner.transcript(of: try #require(found.first { $0.sessionId == "oc-1" }))
+        #expect(openclaw.map(\.text) == ["openclaw 的问题", "openclaw 的回答"])
+
+        let ocCold = scanner.transcript(of: try #require(found.first { $0.sessionId == "oc-2" }))
+        #expect(ocCold.map(\.text) == ["冷归档的问题", "冷归档的回答"])
 
         let claude = scanner.transcript(of: try find(found, .claude))
         #expect(claude.map(\.text) == ["写个测试", "好的"])

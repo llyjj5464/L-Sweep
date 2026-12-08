@@ -113,6 +113,43 @@ extension SessionScanner {
         case .workBuddy:
             // WorkBuddy 的对话内容在 jsonl 里，不在数据库里。
             return []
+        case .hermes, .openClaw:
+            return []
+        }
+    }
+
+    /// Hermes / OpenClaw 的对话直接在各自的 SQLite 里。
+    func databaseTranscript(of session: SessionRecord) -> [TranscriptMessage] {
+        guard let database = session.database, let db = SQLiteDatabase.openForReading(database.url) else { return [] }
+        switch database {
+        case .hermes:
+            let rows = db.rows("SELECT role, content FROM messages WHERE session_id = ? AND active != 0 ORDER BY timestamp", bindings: [session.sessionId]) ?? []
+            var transcript: [TranscriptMessage] = []
+            for row in rows {
+                guard let role = row["role"] as? String, role == "user" || role == "assistant" else { continue }
+                let parsed = (row["content"] as? String).flatMap { jsonValue($0) } ?? row["content"]
+                let text = joinedText(parsed).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let message = transcriptMessage(role: role, text: text, index: transcript.count) {
+                    transcript.append(message)
+                }
+            }
+            return transcript
+        case .openClaw:
+            // agent 目录 = 库文件往上两级（agents/<agent>/）；冷归档在 sessions/cold/ 下。
+            let agent = database.url.deletingLastPathComponent().deletingLastPathComponent()
+            var transcript: [TranscriptMessage] = []
+            for obj in openclawEvents(db: db, agent: agent, session: session.sessionId) {
+                guard obj["type"] as? String == "message",
+                      let message = obj["message"] as? [String: Any],
+                      let role = message["role"] as? String, role == "user" || role == "assistant" else { continue }
+                let text = joinedText(message["content"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let m = transcriptMessage(role: role, text: text, index: transcript.count) {
+                    transcript.append(m)
+                }
+            }
+            return transcript
+        default:
+            return []
         }
     }
 
@@ -175,6 +212,16 @@ extension SessionScanner {
                 deleted = deleteOpenCode(ids, database: url, backup: backup)
             case .workBuddy:
                 deleted = deleteWorkBuddy(ids, database: url, backup: backup)
+            case .hermes:
+                // sessions 表主键是 id，消息散在带 session_id 列的表里（同 MCode 的扫荡式删除）。
+                deleted = deleteDatabaseSessions(ids, database: url, backupPrefix: "Hermes",
+                                                 tables: ["sessions"],
+                                                 sweepSessionIDTables: true, backup: backup)
+            case .openClaw:
+                // session_windows 是会话主表（主键 session_id），其余带 session_id 列的表扫荡删除。
+                deleted = deleteDatabaseSessions(ids, database: url, backupPrefix: "OpenClaw",
+                                                 tables: ["session_windows"], idColumn: "session_id",
+                                                 sweepSessionIDTables: true, backup: backup)
             case nil:
                 deleted = false
             }
@@ -189,6 +236,8 @@ extension SessionScanner {
         case .miMoCode: "MiMoCode"
         case .openCodeV1, .openCodeV2: "OpenCode"
         case .workBuddy: "WorkBuddy"
+        case .hermes: "Hermes"
+        case .openClaw: "OpenClaw"
         case nil: "Database"
         }
     }
@@ -286,5 +335,11 @@ extension SessionScanner {
     private func jsonObject(_ text: String?) -> [String: Any]? {
         guard let text else { return nil }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    /// 同 jsonObject，但允许顶层是字符串/数字等 JSON 片段（Hermes 的 content 直接是 JSON 字符串）。
+    private func jsonValue(_ text: String?) -> Any? {
+        guard let text else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .allowFragments)
     }
 }

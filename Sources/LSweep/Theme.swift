@@ -26,6 +26,11 @@ extension SessionTool {
         case .opencode: return Color(hex: 0x007AFF)
         case .pi: return Color(hex: 0x6F875F)
         case .workbuddy: return Color(hex: 0x00A3A3)
+        case .grok: return Color(hex: 0xEC4899)
+        case .cursor: return Color(hex: 0x475569)
+        case .qoder: return Color(hex: 0x7C3AED)
+        case .hermes: return Color(hex: 0xD97706)
+        case .openclaw: return Color(hex: 0x0D9488)
         }
     }
 }
