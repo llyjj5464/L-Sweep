@@ -48,13 +48,13 @@ struct ContentView: View {
                         Button("全选 / 取消全选") { store.toggleSelectAll() }
                         Button("反选") { store.invertSelection() }
                         Divider()
-                        ForEach(SessionTool.allCases, id: \.self) { t in
+                        ForEach(SessionTool.alphabeticalCases, id: \.self) { t in
                             Button("选中当前筛选的 \(t.rawValue)") { store.selectTool(t) }
                         }
                     }
                     Menu("工具: \(store.toolFilter?.rawValue ?? "全部")") {
                         Button("全部") { store.toolFilter = nil }
-                        ForEach(SessionTool.allCases, id: \.self) { t in
+                        ForEach(SessionTool.alphabeticalCases, id: \.self) { t in
                             Button(t.rawValue) { store.toolFilter = t }
                         }
                     }

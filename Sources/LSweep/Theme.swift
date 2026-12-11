@@ -13,6 +13,11 @@ private extension Color {
 }
 
 extension SessionTool {
+    /// 筛选菜单里的工具按字母顺序列；核心逻辑仍按枚举声明序，这里只排界面。
+    static var alphabeticalCases: [SessionTool] {
+        allCases.sorted { $0.rawValue < $1.rawValue }
+    }
+
     /// 每个工具一个主色：列表色条、徽章、气泡、按钮都用它。
     /// 注意避开 .orange——那是错误提示色。
     var tint: Color {
