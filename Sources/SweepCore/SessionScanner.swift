@@ -623,6 +623,11 @@ public struct SessionScanner: Sendable {
         line.range(of: Data("\"role\"".utf8)) != nil
     }
 
+    /// Kimi 的助手文本事件没有 role 键。
+    static func mentionsKimiMessage(_ line: Data) -> Bool {
+        mentionsRole(line) || hasField(line, key: "type", valuePrefix: "context.append_loop_event")
+    }
+
     /// Grok 的消息行没有 "role" 键，说话人用顶层的 "type":"user"/"assistant" 区分。
     static func mentionsSpeaker(_ line: Data) -> Bool {
         mentionsRole(line)

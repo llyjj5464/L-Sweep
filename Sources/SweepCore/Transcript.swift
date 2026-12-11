@@ -38,7 +38,8 @@ extension SessionScanner {
             return messages
         }
         consumeJSONLines(session.mainFile,
-                         prefilter: session.tool == .grok ? SessionScanner.mentionsSpeaker : SessionScanner.mentionsRole) { obj in
+                         prefilter: session.tool == .grok ? SessionScanner.mentionsSpeaker
+                            : session.tool == .kimi ? SessionScanner.mentionsKimiMessage : SessionScanner.mentionsRole) { obj in
             if let message = fileTranscriptMessage(obj, tool: session.tool, index: messages.count) { messages.append(message) }
         }
         return messages
@@ -62,9 +63,14 @@ extension SessionScanner {
             role = obj["type"] as? String
             content = m["content"]
         case .kimi:
-            // 新版 kimi-code 把消息包在 context.append_message 里；旧版顶层就是 role/content。
-            if obj["type"] as? String == "context.append_message",
-               let message = obj["message"] as? [String: Any] {
+            // 新版 kimi-code 的助手正文在循环事件里；用户消息包在 context.append_message 里。
+            if obj["type"] as? String == "context.append_loop_event" {
+                guard let event = obj["event"] as? [String: Any], event["type"] as? String == "content.part",
+                      let part = event["part"] as? [String: Any], part["type"] as? String == "text" else { return nil }
+                role = "assistant"
+                content = [part]
+            } else if obj["type"] as? String == "context.append_message",
+                      let message = obj["message"] as? [String: Any] {
                 role = message["role"] as? String
                 content = message["content"]
             } else {

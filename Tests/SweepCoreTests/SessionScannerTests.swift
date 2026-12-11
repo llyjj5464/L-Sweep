@@ -42,6 +42,9 @@ import Testing
         {"type":"turn.prompt","input":[{"type":"text","text":"新版 kimi 会话"}],"origin":{"kind":"user"}}
         {"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"新版 kimi 会话"}]}}
         {"type":"context.append_message","message":{"role":"assistant","content":[{"type":"think","think":"思考"},{"type":"text","text":"新版回复"}]}}
+        {"type":"context.append_loop_event","event":{"type":"content.part","part":{"type":"think","think":"不显示思考"}}}
+        {"type":"context.append_loop_event","event":{"type":"content.part","part":{"type":"text","text":"事件里的助手回复"}}}
+        {"type":"context.append_loop_event","event":{"type":"tool.result","result":"不显示工具结果"}}
         """)
         // 同一 UUID 在旧版目录也留了一份（迁移残留）：去重后应保留新版记录（它的 ID 才能恢复）
         try write(".kimi/sessions/\(ws)/new-1/context.jsonl", """
@@ -315,7 +318,7 @@ import Testing
         #expect(kimi.map(\.text) == ["看下构建报错", "好的，我来看"])
 
         let kimiCode = scanner.transcript(of: try #require(found.first { $0.sessionId == "ses_new-1" }))
-        #expect(kimiCode.map(\.text) == ["新版 kimi 会话", "新版回复"])
+        #expect(kimiCode.map(\.text) == ["新版 kimi 会话", "新版回复", "事件里的助手回复"])
 
         let grok = scanner.transcript(of: try #require(found.first { $0.sessionId == "grok-1" }))
         #expect(grok.map(\.text) == ["帮我看看代码", "好的，我看看"])
