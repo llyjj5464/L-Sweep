@@ -19,6 +19,7 @@ public enum SessionTool: String, CaseIterable, Sendable {
     case qoder = "Qoder"
     case hermes = "Hermes"
     case openclaw = "OpenClaw"
+    case zcode = "ZCode"
 }
 
 public enum SessionDatabase: Hashable, Sendable {
@@ -29,11 +30,15 @@ public enum SessionDatabase: Hashable, Sendable {
     case workBuddy(URL)
     case hermes(URL)
     case openClaw(URL)
+    case zCode(URL)
+    /// ZCode 桌面端的会话索引库（与 cli 库是两个文件，删除时要分别备份、分别清）。
+    case zCodeIndex(URL)
 
     var url: URL {
         switch self {
         case .openCodeV1(let url), .openCodeV2(let url), .mCode(let url), .miMoCode(let url),
-             .workBuddy(let url), .hermes(let url), .openClaw(let url): return url
+             .workBuddy(let url), .hermes(let url), .openClaw(let url), .zCode(let url),
+             .zCodeIndex(let url): return url
         }
     }
 }
@@ -95,6 +100,7 @@ public struct SessionRecord: Identifiable, Hashable, Sendable {
         case .cursor: base = "cursor-agent --resume \(sessionId)"
         case .qoder: base = "qoder -r \(sessionId)"
         case .hermes: base = "hermes --resume \(sessionId)"
+        case .zcode: base = "zcode --resume \(sessionId)"
         // openclaw resume 只在最近 7 天 / 50 条的列表里匹配，老会话必失败；
         // 拿到 session key 就直接用 tui --session 挂上去，没有 key 才退回 resume。
         case .openclaw:
@@ -131,11 +137,12 @@ public struct SessionScanner: Sendable {
         let open = opencode(reportFailure: { failed.append(.opencode) })
         let wb = workbuddy(reportFailure: { failed.append(.workbuddy) })
         let mc = mcode(reportFailure: { failed.append(.mcode) })
+        let zc = zcode(reportFailure: { failed.append(.zcode) })
         return ScanOutcome(
             records: codex + kimi(known: Set(known)) + grok() + cursor() + claude + qoder() + dsh()
                 + hermes(reportFailure: { failed.append(.hermes) })
                 + openclaw(reportFailure: { failed.append(.openclaw) })
-                + mc + mimo + open + pi() + wb,
+                + mc + mimo + open + pi() + wb + zc,
             failedTools: failed
         )
     }

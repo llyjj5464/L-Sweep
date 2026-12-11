@@ -25,6 +25,7 @@ extension SessionScanner {
     public func transcript(of session: SessionRecord) -> [TranscriptMessage] {
         if session.tool == .opencode || session.tool == .mimocode { return openCodeTranscript(of: session) }
         if session.tool == .hermes || session.tool == .openclaw { return databaseTranscript(of: session) }
+        if session.tool == .zcode { return zcodeTranscript(of: session) }
         if session.tool == .mcode,
            session.mainFile.pathExtension != "jsonl" || !FileManager.default.fileExists(atPath: session.mainFile.path) {
             return mcodeDatabaseTranscript(of: session)
@@ -104,7 +105,7 @@ extension SessionScanner {
             guard let message = obj["message"] as? [String: Any] else { return nil }
             role = obj["role"] as? String
             content = message["content"]
-        case .opencode, .mimocode, .hermes, .openclaw:
+        case .opencode, .mimocode, .hermes, .openclaw, .zcode:
             return nil
         }
         guard let role, role == "user" || role == "assistant" else { return nil }

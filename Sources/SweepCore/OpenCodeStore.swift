@@ -113,9 +113,42 @@ extension SessionScanner {
         case .workBuddy:
             // WorkBuddy 的对话内容在 jsonl 里，不在数据库里。
             return []
-        case .hermes, .openClaw:
+        case .hermes, .openClaw, .zCode, .zCodeIndex:
             return []
         }
+    }
+
+    /// ZCode 的对话在 cli 库的 message/part 表里。索引库残留行（zCodeIndex）没有正文可看。
+    func zcodeTranscript(of session: SessionRecord) -> [TranscriptMessage] {
+        guard let database = session.database, case .zCode(let url) = database,
+              let db = SQLiteDatabase.openForReading(url) else { return [] }
+        return zcodeMessages(db: db, session: session.sessionId)
+    }
+
+    /// ZCode 会话里的用户/助手文本。整条消息或单个分段带 synthetic 标记的是运行时注入
+    /// （环境信息、模型自述等），跳过；扫描路径的标题回退也用这份结果取第一条真实提问。
+    func zcodeMessages(db: SQLiteDatabase, session id: String) -> [TranscriptMessage] {
+        let messages = db.rows("SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id", bindings: [id]) ?? []
+        let parts = db.rows("SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created, id", bindings: [id]) ?? []
+        let partsByMessage = Dictionary(grouping: parts, by: { $0["message_id"] as? String ?? "" })
+        var transcript: [TranscriptMessage] = []
+        for row in messages {
+            guard let messageId = row["id"] as? String,
+                  let data = row["data"] as? String,
+                  let message = jsonObject(data) as? [String: Any],
+                  message["synthetic"] as? Bool != true,
+                  let role = message["role"] as? String, role == "user" || role == "assistant" else { continue }
+            let text = (partsByMessage[messageId] ?? []).compactMap { part -> String? in
+                guard let data = part["data"] as? String,
+                      let obj = jsonObject(data) as? [String: Any],
+                      obj["type"] as? String == "text", obj["synthetic"] as? Bool != true else { return nil }
+                return obj["text"] as? String
+            }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let message = transcriptMessage(role: role, text: text, index: transcript.count) {
+                transcript.append(message)
+            }
+        }
+        return transcript
     }
 
     /// Hermes / OpenClaw 的对话直接在各自的 SQLite 里。
@@ -222,6 +255,10 @@ extension SessionScanner {
                 deleted = deleteDatabaseSessions(ids, database: url, backupPrefix: "OpenClaw",
                                                  tables: ["session_windows"], idColumn: "session_id",
                                                  sweepSessionIDTables: true, backup: backup)
+            case .zCode:
+                deleted = deleteZCode(ids, database: url, backup: backup, moveBackup: moveBackup)
+            case .zCodeIndex:
+                deleted = deleteZCodeIndex(ids, database: url, backup: backup, moveBackup: moveBackup)
             case nil:
                 deleted = false
             }
@@ -238,6 +275,8 @@ extension SessionScanner {
         case .workBuddy: "WorkBuddy"
         case .hermes: "Hermes"
         case .openClaw: "OpenClaw"
+        case .zCode: "ZCode"
+        case .zCodeIndex: "ZCodeIndex"
         case nil: "Database"
         }
     }
@@ -290,6 +329,53 @@ extension SessionScanner {
                                tables: ["sessions", "session_usage", "session_turn_interruptions"],
                                idColumns: ["session_usage": "session_id", "session_turn_interruptions": "session_id"],
                                backup: backup, moveBackup: moveBackup)
+    }
+
+    /// 删除 ZCode 会话：cli 库记录 + 桌面端索引库里的对应行，两个库都要先整库备份。
+    ///
+    /// 子代理会话（subagent_child）挂在父会话的 parent_id 下、不单独列出，删父会话时
+    /// 用递归 CTE 把整棵子树展开一起删，不留孤儿行。索引库的备份失败时整体返回失败，
+    /// 此时 cli 库还没动，不留撕裂状态。
+    func deleteZCode(_ ids: [String], database url: URL, backup: DatabaseBackup? = nil,
+                     moveBackup: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> Bool {
+        let indexURL = zcodeIndexDatabase
+        var indexBackup: DatabaseBackup?
+        if FileManager.default.fileExists(atPath: indexURL.path) {
+            guard let prepared = Self.makeDatabaseBackup(for: indexURL, prefix: "ZCodeIndex", moveBackup: moveBackup) else { return false }
+            indexBackup = prepared
+        }
+        guard let prepared = backup ?? Self.makeDatabaseBackup(for: url, prefix: "ZCode", moveBackup: moveBackup) else { return false }
+        var expanded = Set(ids)
+        for id in ids {
+            let rows = prepared.database.rows("""
+                WITH RECURSIVE tree(id) AS (
+                    SELECT id FROM session WHERE id = ?
+                    UNION
+                    SELECT s.id FROM session s JOIN tree t ON s.parent_id = t.id
+                ) SELECT id FROM tree
+                """, bindings: [id]) ?? []
+            expanded.formUnion(rows.compactMap { $0["id"] as? String })
+        }
+        // 会话表主键是 id，其余会话数据散在带 session_id 列的表里（message/part/todo/…），扫荡删除。
+        // 引用 session 的外键全是 CASCADE / SET NULL，先删会话表不会留下悬垂引用。
+        guard deleteDatabaseSessions(Array(expanded), database: url, backupPrefix: "ZCode",
+                                     tables: ["session"], idColumn: "session_id",
+                                     idColumns: ["session": "id"],
+                                     sweepSessionIDTables: true,
+                                     backup: prepared, moveBackup: moveBackup) else { return false }
+        if let indexBackup {
+            guard deleteZCodeIndex(ids, database: indexURL, backup: indexBackup, moveBackup: moveBackup) else { return false }
+        }
+        return true
+    }
+
+    /// 删除桌面端索引库里的行：tasks 本体、分组归属和 purge 标记。
+    /// automations / off_peak_tasks 是用户建的定时任务，不是会话数据，不动。
+    func deleteZCodeIndex(_ ids: [String], database url: URL, backup: DatabaseBackup? = nil,
+                          moveBackup: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> Bool {
+        deleteDatabaseSessions(ids, database: url, backupPrefix: "ZCodeIndex",
+                               tables: ["tasks", "task_group_members", "task_purge"],
+                               idColumn: "task_id", backup: backup, moveBackup: moveBackup)
     }
 
     /// - Parameters:

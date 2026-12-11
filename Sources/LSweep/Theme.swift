@@ -31,6 +31,7 @@ extension SessionTool {
         case .qoder: return Color(hex: 0x7C3AED)
         case .hermes: return Color(hex: 0xD97706)
         case .openclaw: return Color(hex: 0x0D9488)
+        case .zcode: return Color(hex: 0x3F3F46) // ZCode 的黑白图标，用石墨色
         }
     }
 }
